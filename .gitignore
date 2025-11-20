@@ -19,3 +19,11 @@
 *.com
 *.ipm
 *.exception
+*.rpy*
+*.env
+*.abq
+*.pac
+*.sel
+*.stt
+*.rec
+*.mdl
