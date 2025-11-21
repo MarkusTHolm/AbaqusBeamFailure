@@ -27,3 +27,9 @@
 *.stt
 *.rec
 *.mdl
+*.simlog
+*.lck
+*.cid
+*.SMABulk
+
+*.csv
