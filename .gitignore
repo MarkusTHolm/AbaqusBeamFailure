@@ -33,3 +33,7 @@
 *.SMABulk
 
 *.csv
+
+/ODB2VTK/
+/unitCell/BeamJob/
+/unitCell/run-log/

@@ -112,7 +112,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
                                        timePeriod=tMax)
 
     # Output requests
-    model.fieldOutputRequests['F-Output-1'].setValues(variables=('S','SF','U','UR','LE','PE','RF'),
+    model.fieldOutputRequests['F-Output-1'].setValues(variables=('S','SF','U','UR','LE','PE','RF','STATUS'),
                                                       numIntervals=nSteps)
     model.HistoryOutputRequest(name='H-ReactFix', createStepName='Step-1',
                                 variables=('U1', 'U2', 'UR3', 'RF1','RF2','RM3'),
@@ -239,7 +239,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
 
 if __name__ == '__main__':
     
-    sizes = [12.5, 3.125]
+    sizes = [12.5, 3.125][0]
     size = sizes[0]
     relative_density = 0.15
     meshType = "triangle"
