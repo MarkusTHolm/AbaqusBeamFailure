@@ -30,7 +30,7 @@ class PlotParaview:
         'thk': 2.0,
         'showScalarBar': False,
         'scalarBarRangeLow': 0.0,
-        'scalarBarRangeHigh': 1.0,
+        'scalarBarRangeHigh': 0.3,
         'limitScalarBar': True,
         'scalarBarLength': 0.6,
         'scalarBarThickness': 30,
@@ -46,7 +46,8 @@ class PlotParaview:
     self.dataDirectory = dataDirectory
     self.darkMode = False
     self.useRenderingLight = True
-    self.viewDeformed = True
+    self.viewDeformed = False
+    self.removeBrokenElements = True
     self.thk = plotSettings['thk']
     self.scalar = 'PEEQ_IntegrationPointsBottom, (fraction = -1.0)' #'Element Damage'
       # Camera 
@@ -86,6 +87,13 @@ class PlotParaview:
     self.limitScalarBar = plotSettings['limitScalarBar']
     self.scalarBarLabelFormat = plotSettings['scalarBarLabelFormat']
     self.scalarBarColorMap = plotSettings['scalarBarColorMap']
+
+    # Load broken elements
+    try:
+      self.brokenElements = np.loadtxt(self.dataDirectory + "/broken-edges.csv", delimiter=',')
+    except:
+      print("No broken elements file found!")
+      self.brokenElements = np.empty((0,6))
     
     
   def plot_and_animate(self):
@@ -104,7 +112,6 @@ class PlotParaview:
     layout = self.setCameraSettings(renderView)
 
     self.saveFailurePath(renderView, tube)
-
 
   def loadFiles(self):
 
@@ -184,14 +191,23 @@ class PlotParaview:
 
     nSteps = 1 #len(dataPaths)
 
-    grid = ExtractSurface(registrationName='ExtractSurface', Input=calculator1)
+
+    if self.removeBrokenElements:
+      select = f'(in1d(id,[{np.array2string(self.brokenElements[:,5].astype("int"),separator=",")}]))'
+      print(select)
+      QuerySelect(QueryString=select, 
+                  FieldType='CELL', InsideOut=1)
+      extractSelection = ExtractSelection(registrationName='ExtractSelection', Input=calculator1)
+      Hide(calculator1, renderView)
+
+    grid = ExtractSurface(registrationName='ExtractSurface', Input=extractSelection if self.removeBrokenElements else calculator1)
 
     return grid, renderView, nSteps
 
   def extractAndCreateTubes(self, grid, renderView):
 
     # Create a new 'Tube'
-    tube = Tube(registrationName='Tube', Input=grid)
+    tube = Tube(registrationName='Tube', Input=grid if self.removeBrokenElements else grid)
     tube.Scalars = ['POINTS', 'Fr']
     tube.Vectors = ['POINTS', 'Displacements']
     tube.Radius = self.thk/2
@@ -340,21 +356,6 @@ class PlotParaview:
       Hide(tube, renderView)
       tube = WarpByVector(registrationName='WarpByVector', Input=tube)
       tube.Vectors = ['POINTS', 'Result']
-
-      # create a query selection
-      QuerySelect(QueryString='(mag(S_IntegrationPointsTopfraction10) >= 1e-9)', FieldType='CELL', InsideOut=0)
-      # find source
-      warpByVector = FindSource('WarpByVector')
-      # create a new 'Extract Selection'
-      extractSelection1 = ExtractSelection(registrationName='ExtractSelection1', Input=warpByVector)
-      # get active view
-      renderView1 = GetActiveViewOrCreate('RenderView')
-      # show data in view
-      extractSelection1Display = Show(extractSelection1, renderView1, 'UnstructuredGridRepresentation')
-      # trace defaults for the display properties.
-      extractSelection1Display.Representation = 'Surface'
-      # hide data in view
-      Hide(warpByVector, renderView1)
       
     # Go to last animation scene
     animationScene1 = GetAnimationScene()
@@ -363,25 +364,19 @@ class PlotParaview:
     displayProperties = GetDisplayProperties(tube, view=renderView)
     displayProperties.SetScalarBarVisibility(renderView, self.showScalarBar)
 
-    try:
-      brokenElements = np.loadtxt(self.dataDirectory + "/unitCell-broken-elements.csv", delimiter=',')
-    except:
-      print("No broken elements file found!")
-      brokenElements = np.empty((0,4))
-    # print("Broken elements: \n", brokenElements)
 
-    N = np.shape(brokenElements)[0]
+    N = np.shape(self.brokenElements)[0]
     cmap = plt.get_cmap('viridis')
     # cmap.N = N
     cmapList = np.array([cmap(i) for i in range(cmap.N)])
     # cmap = cmap.from_list("Custom cmap", cmapList[0:], cmap.N)
 
-    if 0:    
-      for e, element in enumerate(brokenElements):
+    if 0:    # Show lines between broken elements
+      for e, element in enumerate(self.brokenElements):
         xPos = element[2]
         yPos = element[3]
-        yPosNext = brokenElements[e+1][3] if e < len(brokenElements)-1 else yPos
-        xPosNext = brokenElements[e+1][2] if e < len(brokenElements)-1 else xPos
+        xPosNext = self.brokenElements[e+1][2] if e < len(self.brokenElements)-1 else xPos
+        yPosNext = self.brokenElements[e+1][3] if e < len(self.brokenElements)-1 else yPos
         line = Line(registrationName='Line')
         line.Point1 = [xPos, yPos, self.thk]
         line.Point2 = [xPosNext, yPosNext, self.thk]
@@ -389,8 +384,8 @@ class PlotParaview:
         lineDisplay.DiffuseColor = cmapList[int(255*((e+1)/N)),0:3]
         lineDisplay.LineWidth = 10
         Show(line, renderView, 'GeometryRepresentation')
-    else:
-      for e, element in enumerate(brokenElements):
+    else:   # Show circles at broken element positions
+      for e, element in enumerate(self.brokenElements):
         xPos = element[2]
         yPos = element[3]
         disk = Disk(registrationName='Disk')
@@ -404,6 +399,7 @@ class PlotParaview:
         diskDisplay.Position = [xPos, yPos, 0]
         Show(disk, renderView, 'GeometryRepresentation')
 
+    RenderAllViews()
 
     out_path = f"{self.dataDirectory}/crack-path.png"
     SaveScreenshot(out_path,renderView, 

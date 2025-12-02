@@ -59,7 +59,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
         yMin=-tol+y_max, yMax=tol+y_max,
         zMin=-tol, zMax=tol
     )
-    e_all   = part.edges[:]
+    e_all = part.edges[:]
 
     part.Set(name='BotVertices', vertices=v_bot)
     part.Set(name='TopVertices',   vertices=v_top)
@@ -90,7 +90,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
 
     # Beam local axis orientation; n1 must not be parallel to the beam tangent
     part.assignBeamSectionOrientation(method=N1_COSINES, n1=(0.0, 0.0, -1.0),
-                                    region=part.sets['AllBeamEdges'])
+                                      region=part.sets['AllBeamEdges'])
 
     # --- Assembly ---
     assembly = model.rootAssembly
@@ -186,6 +186,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
             print("Dynamic effects are significant (increase step time or apply mass scaling).")
     # --------------------------------------------------------------------------
 
+
     # Initialize list for displacements and summed reaction force over time
     time_u = []
     time_rf_sum = []
@@ -208,6 +209,12 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
         idx = 1  # idx = 0 for RF1, idx = 1 for RF2
         total_rf2 = sum([v.data[idx] for v in rf_subset.values])  # Use list comprehension
         time_rf_sum.append((time, total_rf2))
+
+        # Print failed elements
+        statusField = frame.fieldOutputs['STATUS']
+        for value in statusField.values:
+            if value.data == -1:
+                print(f"Element {value.elementLabel} failed at frame {frame.frameId}")
 
     # Extract values aligned by time 
     t_u, u_vals = zip(*time_u)
@@ -239,7 +246,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
 
 if __name__ == '__main__':
     
-    sizes = [12.5, 3.125][0]
+    sizes = [12.5, 3.125]
     size = sizes[0]
     relative_density = 0.15
     meshType = "triangle"
