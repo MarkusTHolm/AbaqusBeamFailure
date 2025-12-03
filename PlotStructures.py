@@ -17,9 +17,16 @@ class PlotStructures:
     def __init__(self):
         pass
 
-    def plotStructures(self, resultDirectory):
+    def plotStructures(self, resultDirectory, animateFracture):
         subprocess.call(["pvbatch", f"{projectDirectory}/PlotParaview.py",
-                         resultDirectory])
+                         resultDirectory, str(animateFracture)])
+    
+    def animateStructures(self, resultDirectory, fps):
+        subprocess.run(["ffmpeg", "-y", "-framerate", f"{fps}",
+                         "-pattern_type", "glob", "-i",
+                         f"{resultDirectory}/*.png", "-c:v", "libx264", 
+                        '-crf', "22", "-pix_fmt", "yuv420p", 
+                         f"{resultDirectory}/../animation.mp4"])
 
 if __name__ == "__main__":
     
@@ -27,13 +34,21 @@ if __name__ == "__main__":
     valRange1 = ['']
     valRange2 = ['']
 
+    animateFracture = True
+    solutionMethod = 'explicit'
+    Ns = [0.10, 0.20, 0.33]
+    tMaxs = [1e5, 1e6]
+
     #dataDirectory = "res/from-cluster/lattice-damage-benchmark-4/"
     plotter = PlotStructures()
-    for i, val1 in enumerate(valRange1):
-        for j, val2 in enumerate(valRange2):
-            noLoadSteps = val1
-            unitCellType = val2
-            resultName = f"BeamJob"
+    for tMax in tMaxs:
+        for i, N in enumerate(Ns):
+            resultName = f'res/{solutionMethod}-N-{N:1.2f}-tMax-{int(tMax)}/BeamJob'
             resultDirectory = f"{dataDirectory}/{resultName}/"
             print(f"Processing {resultName}")
-            plotter.plotStructures(resultDirectory)
+            plotter.plotStructures(resultDirectory, animateFracture)
+
+            if animateFracture:
+                plotter.animateStructures(resultDirectory, fps=10)
+            
+            

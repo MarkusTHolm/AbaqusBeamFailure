@@ -1,3 +1,8 @@
+import os
+import sys
+import numpy as np
+import shutil
+
 from abaqus import *
 from abaqusConstants import *
 from abaqus import mdb, session
@@ -5,7 +10,6 @@ import regionToolset
 import mesh
 import visualization
 import step
-import numpy as np
 
 def get_beam_length(meshType, size):
     match meshType:
@@ -22,7 +26,10 @@ def get_beam_thickness(meshType, beam_length, relative_density):
 
 def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s, 
                       sigma_0s, eps_f, N, tMax, gamma_bar, nSteps, U, divisions,
-                      meshType, meshName, solutionMethod):
+                      meshType, meshName, solutionMethod, resultDir):
+
+    # Make result directory
+    os.makedirs(resultDir, exist_ok=True)        
 
     model = mdb.Model(name='BeamModel')
 
@@ -105,6 +112,8 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
     # --- Step ---
     match solutionMethod:
         case "implicit":
+            # model.StaticRiksStep(name='Step-1', previous='Initial', nlgeom=ON,
+            #                      maxNumInc=100000)
             model.StaticStep(name='Step-1', previous='Initial', nlgeom=ON,
                              initialInc=1e-6, minInc=1e-09, maxInc=1/nSteps, maxNumInc=100000)
         case "explicit":
@@ -112,6 +121,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
                                        timePeriod=tMax)
 
     # Output requests
+    # model.fieldOutputRequests['F-Output-1'].setValues(variables=('S','SF','U','UR','LE','PE','RF','STATUS'))
     model.fieldOutputRequests['F-Output-1'].setValues(variables=('S','SF','U','UR','LE','PE','RF','STATUS'),
                                                       numIntervals=nSteps)
     model.HistoryOutputRequest(name='H-ReactFix', createStepName='Step-1',
@@ -186,10 +196,15 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
             print("Dynamic effects are significant (increase step time or apply mass scaling).")
     # --------------------------------------------------------------------------
 
-
-    # Initialize list for displacements and summed reaction force over time
+    # Initialize
     time_u = []
     time_rf_sum = []
+    failed_elements = np.array([], dtype=int)
+
+    # Build a dictionary for node coordinates
+    instance = odb.rootAssembly.instances['BEAMWIRE-1']
+    node_coords = {node.label: node.coordinates for node in instance.nodes}
+    element_nodes = {elem.label: elem.connectivity for elem in instance.elements}
 
     # Loop through all frames in the step
     for frame in odb.steps['Step-1'].frames:
@@ -210,11 +225,22 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
         total_rf2 = sum([v.data[idx] for v in rf_subset.values])  # Use list comprehension
         time_rf_sum.append((time, total_rf2))
 
-        # Print failed elements
-        statusField = frame.fieldOutputs['STATUS']
-        for value in statusField.values:
-            if value.data == -1:
-                print(f"Element {value.elementLabel} failed at frame {frame.frameId}")
+        # Find new failures while preserving order
+        statusField = frame.fieldOutputs['STATUS']    
+        current_failed_elements = [value.elementLabel for value in statusField.values if value.data == 0]
+        new_failed_elements = [elem for elem in current_failed_elements if elem not in failed_elements]
+        failed_elements = np.append(failed_elements, new_failed_elements)
+
+    # Save broken edges to a text file
+    if len(failed_elements) < 1:
+        print("No broken elements detected.")
+        output = np.array([[0, 0, 0.0, 0.0, 0.0, -1]])
+    else:   
+        broken_node_labels = np.array([element_nodes[failed_element] for failed_element in failed_elements])
+        broken_coords = np.array([np.mean(np.array([node_coords[node] for node in broken_nodes]), axis=0) 
+                                    for broken_nodes in broken_node_labels])
+        output = np.hstack((broken_node_labels, broken_coords, failed_elements.reshape(-1,1)-1))
+    np.savetxt(f'{resultDir}/broken-edges.csv', output, fmt='%g', delimiter=', ')
 
     # Extract values aligned by time 
     t_u, u_vals = zip(*time_u)
@@ -234,7 +260,7 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
     viewport.odbDisplay.basicOptions.setValues(bcDisplay=OFF)
 
     # Write CSV
-    fileName = f'force-displacement-{solutionMethod}-N-{N:1.2f}.csv'
+    fileName = f'{resultDir}/force-displacement.csv'
     session.writeXYReport(
         fileName=fileName,
         appendMode=OFF,
@@ -243,6 +269,9 @@ def create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s,
 
     print(f"Force–displacement curve created as 'Force_vs_Displacement' and exported to '{fileName}.csv'.")
     odb.close()
+
+    # Move ODB to result directory
+    shutil.move(odb_path, f"{resultDir}/{odb_path}")
 
 if __name__ == '__main__':
     
@@ -258,13 +287,13 @@ if __name__ == '__main__':
     eps_0s = 0.001              
     sigma_0s = 600
     eps_f = 0.05
-    N = 0.10
-    tMax = 100000.0
+    # N = 0.10
+    tMax = [1e5, 1e6][1]
     gamma_bar = 50.0
     nSteps = 100
     U = 2.0*beam_length
     divisions = 1    
-    solutionMethod = ["implicit", "explicit"][1]
+    # solutionMethod = ["implicit", "explicit"][0]
     
     print(f"Beam length:     l   = {beam_length:1.3f}")
     print(f"Beam thickness:  t   = {beam_thickness:1.3f}")
@@ -273,9 +302,12 @@ if __name__ == '__main__':
     meshDir = "/work3/mtaho/PhD/LatOpt/res/EPFM/unitCell/"
     meshName = f"{meshType}-indices-Nbc-{Nbc}-size-{size}.npy"
 
-    create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s, sigma_0s, eps_f,
-                      N, tMax, gamma_bar, nSteps, U, divisions,
-                      meshType, meshName, solutionMethod)
+    for N in [0.10, 0.20, 0.33]:
+        for solutionMethod in ["explicit"]:
+            resultDir = f"res/{solutionMethod}-N-{N:1.2f}-tMax-{tMax:1.0f}"
+            create_beam_model(beam_length, beam_thickness, E_s, nu_s, eps_0s, sigma_0s, eps_f,
+                              N, tMax, gamma_bar, nSteps, U, divisions,
+                              meshType, meshName, solutionMethod, resultDir)
 
     
 

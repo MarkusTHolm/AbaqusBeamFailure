@@ -9,7 +9,7 @@ from paraview.simple import *
 
 class PlotParaview:
 
-  def __init__(self, dataDirectory):
+  def __init__(self, dataDirectory, animateFracture=False):
     
     # Set global settings
     paraview.simple._DisableFirstRenderCameraReset() # disable automatic camera reset on 'Show'
@@ -43,6 +43,7 @@ class PlotParaview:
         'scalarBarColorMap': 'Oranges'
     }
 
+    self.animateFracture = animateFracture
     self.dataDirectory = dataDirectory
     self.darkMode = False
     self.useRenderingLight = True
@@ -90,13 +91,13 @@ class PlotParaview:
 
     # Load broken elements
     try:
-      self.brokenElements = np.loadtxt(self.dataDirectory + "/broken-edges.csv", delimiter=',')
+      self.brokenElements = np.loadtxt(self.dataDirectory + "../broken-edges.csv", delimiter=',')
     except:
       print("No broken elements file found!")
       self.brokenElements = np.empty((0,6))
     
     
-  def plot_and_animate(self):
+  def plotAndAnimate(self):
     """ Plot and animate the solution """
 
     grid, renderView, nSteps = self.loadFiles()
@@ -109,9 +110,12 @@ class PlotParaview:
 
     print(self.dataDirectory+"/screenshot.png")
 
-    layout = self.setCameraSettings(renderView)
+    layout = self.setCameraSettings(renderView, tube)
 
-    self.saveFailurePath(renderView, tube)
+    if not self.animateFracture:
+      self.saveFailurePath(renderView, tube)
+    else:
+      self.saveAnimation(renderView, tube)
 
   def loadFiles(self):
 
@@ -119,11 +123,12 @@ class PlotParaview:
     dataPaths = [os.path.join(self.dataDirectory, file)
                  for file in sorted(os.listdir(self.dataDirectory))
                  if file.endswith(".vtu") and file not in excludeFiles]
-    dataPaths = self.natural_sort(dataPaths)
+    dataPaths = self.natural_sort(dataPaths)[1:]  # Sort and exclude first file (undeformed)
+    self.nFrames = len(dataPaths)
 
     # create a new 'XML Unstructured Grid Reader'
     grid = XMLUnstructuredGridReader(registrationName='unitCell-step-0.vtu*',  # Updated: Use wildcard for component access
-                                        FileName=dataPaths)
+                                     FileName=dataPaths)
 
     # get animation scene
     animationScene1 = GetAnimationScene()
@@ -191,14 +196,17 @@ class PlotParaview:
 
     nSteps = 1 #len(dataPaths)
 
-
     if self.removeBrokenElements:
-      select = f'(in1d(id,[{np.array2string(self.brokenElements[:,5].astype("int"),separator=",")}]))'
-      print(select)
-      QuerySelect(QueryString=select, 
-                  FieldType='CELL', InsideOut=1)
-      extractSelection = ExtractSelection(registrationName='ExtractSelection', Input=calculator1)
-      Hide(calculator1, renderView)
+      if not self.animateFracture:
+        select = f'(in1d(id,[{np.array2string(self.brokenElements[:,5].astype("int"),separator=",")}]))'
+        QuerySelect(QueryString=select, 
+                    FieldType='CELL', InsideOut=1)
+        extractSelection = ExtractSelection(registrationName='ExtractSelection', Input=calculator1)
+        Hide(calculator1, renderView)
+      else:
+        QuerySelect(QueryString='(mag(S_CentroidBottomfraction10) >= 1e-9)', FieldType='CELL', InsideOut=0)
+        extractSelection = ExtractSelection(registrationName='ExtractSelection', Input=calculator1)
+        Hide(calculator1, renderView)
 
     grid = ExtractSurface(registrationName='ExtractSurface', Input=extractSelection if self.removeBrokenElements else calculator1)
 
@@ -276,7 +284,7 @@ class PlotParaview:
 
     return layout
 
-  def setCameraSettings(self, renderView):
+  def setCameraSettings(self, renderView, tube):
 
     # get layout
     layout = GetLayout()
@@ -299,22 +307,22 @@ class PlotParaview:
 
     return layout
     
-  def save_animation(self, layout):
+  def saveAnimation(self, renderView, tube):
 
-    RenderAllViews()
+    Hide(tube, renderView)
+    tube = WarpByVector(registrationName='WarpByVector', Input=tube)
+    tube.Vectors = ['POINTS', 'Result']
 
     # Show / hide scalar bar
-    activeSource = GetActiveSource()
-    renderView1 = GetActiveViewOrCreate('RenderView')
-    displayProperties = GetDisplayProperties(activeSource, view=renderView1)
-    displayProperties.SetScalarBarVisibility(renderView1, self.showScalarBar)
+    displayProperties = GetDisplayProperties(tube, view=renderView)
+    displayProperties.SetScalarBarVisibility(renderView, self.showScalarBar)
 
     RenderAllViews()
     
-    print("Out path = ", self.out_path)
     # Save animation
-    SaveAnimation(self.out_path+'.png', layout, 
-                  ImageResolution=[self.resolution_x, self.resolution_y])
+    out_path = f"{self.dataDirectory}/crack-path-animation"
+    SaveAnimation(out_path+'.png', renderView,  
+                  ImageResolution=[self.resolutionX, self.resolutionY])
     
   def save_one_frame(self, layout, extract_active):
 
@@ -364,7 +372,6 @@ class PlotParaview:
     displayProperties = GetDisplayProperties(tube, view=renderView)
     displayProperties.SetScalarBarVisibility(renderView, self.showScalarBar)
 
-
     N = np.shape(self.brokenElements)[0]
     cmap = plt.get_cmap('viridis')
     # cmap.N = N
@@ -401,7 +408,7 @@ class PlotParaview:
 
     RenderAllViews()
 
-    out_path = f"{self.dataDirectory}/crack-path.png"
+    out_path = f"{self.dataDirectory}/../crack-path.png"
     SaveScreenshot(out_path,renderView, 
                    ImageResolution=[self.resolutionX, self.resolutionY])
 
@@ -419,11 +426,13 @@ class PlotParaview:
 
 # if __name__ == '__main__':
 if len(sys.argv) < 2:
-    dataDirectory = "/work3/mtaho/PhD/Abaqus/BeamFailure/unitCell/BeamJob"
+    dataDirectory = "/work3/mtaho/PhD/Abaqus/BeamFailure/unitCell/res/explicit-N-0.10-tMax-100000/BeamJob/"
+    animateFracture = True
     print("Manual data directory used: ",dataDirectory)
 else:
     dataDirectory = sys.argv[1]
+    animateFracture = sys.argv[2]
     print("Data directory used: ",dataDirectory)
 
-pvplotter = PlotParaview(dataDirectory)
-pvplotter.plot_and_animate()
+pvplotter = PlotParaview(dataDirectory,animateFracture)
+pvplotter.plotAndAnimate()

@@ -4,6 +4,12 @@ import numpy as np
 odb_path = 'BeamJob.odb'
 odb = session.openOdb(name=odb_path)
 
+solutionMethod = "implicit"  # Change as needed
+N = 0.10                     # Change as needed
+
+# Make result directory
+resultDir = f"{solutionMethod}-N-{N:1.2f}"
+
 # Initialize
 time_u = []
 time_rf_sum = []
@@ -33,24 +39,18 @@ for frame in odb.steps['Step-1'].frames:
     total_rf2 = sum([v.data[idx] for v in rf_subset.values])  # Use list comprehension
     time_rf_sum.append((time, total_rf2))
 
-    # Print failed elements
-    statusField = frame.fieldOutputs['STATUS']
-    
-    current_failed_elements = [value.elementLabel for value in statusField.values if value.data == 0]
-
     # Find new failures while preserving order
+    statusField = frame.fieldOutputs['STATUS']    
+    current_failed_elements = [value.elementLabel for value in statusField.values if value.data == 0]
     new_failed_elements = [elem for elem in current_failed_elements if elem not in failed_elements]
     failed_elements = np.append(failed_elements, new_failed_elements)
 
-    print(f"Newly failed elements at frame {frame.frameId}: {new_failed_elements}")
-
 # Save broken edges to a text file
+print(f"Total failed elements: {failed_elements}")
 broken_node_labels = np.array([element_nodes[failed_element] for failed_element in failed_elements])
 broken_coords = np.array([np.mean(np.array([node_coords[node] for node in broken_nodes]), axis=0) 
-                                  for broken_nodes in broken_node_labels])
-print("Broken node labels: \n", broken_node_labels)
-print("Broken node coordinates: \n", broken_coords)
+                                for broken_nodes in broken_node_labels])
+print("broken_node_labels:", broken_node_labels)
+print("broken_coords:", broken_coords)
 output = np.hstack((broken_node_labels, broken_coords, failed_elements.reshape(-1,1)-1))
-np.savetxt('./BeamJob/broken-edges.csv', output, fmt='%g', delimiter=', ')
-
-print("All failed elements:", np.array2string(failed_elements-1, separator=', '))
+np.savetxt(f'{resultDir}/broken-edges.csv', output, fmt='%g', delimiter=', ')
